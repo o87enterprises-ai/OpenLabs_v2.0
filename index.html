@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Open Research Lab – Chemistry</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: 'Courier New', monospace; }
+    #hud {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: #fff;
+      background: rgba(10,10,30,0.85);
+      padding: 15px 25px;
+      border-radius: 12px;
+      pointer-events: none;
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+    #reaction {
+      position: absolute;
+      bottom: 40px;
+      width: 100%;
+      text-align: center;
+      color: #00ffaa;
+      font-size: 1.5rem;
+      font-weight: bold;
+      pointer-events: none;
+      text-shadow: 0 0 20px rgba(0,255,170,0.8);
+    }
+    .instructions {
+      position: absolute;
+      bottom: 20px;
+      width: 100%;
+      text-align: center;
+      color: #aaa;
+      font-size: 0.9rem;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>🧪 Open Research Lab</h1>
+    <p>Vinegar (yellow) & Baking Soda (white)</p>
+    <p>Click & drag beakers • Tilt to pour</p>
+  </div>
+  <div id="reaction"></div>
+  <div class="instructions">Drag a beaker over the other and tilt to trigger reaction</div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ---------- PHYSICS SETUP (Ammo.js) ----------
+    const AmmoLib = await import('https://unpkg.com/ammojs@0.0.2/ammo.js');
+    await AmmoLib.default();
+    
+    const collisionConfiguration = new Ammo.btDefaultCollisionConfiguration();
+    const dispatcher = new Ammo.btCollisionDispatcher(collisionConfiguration);
+    const overlappingPairCache = new Ammo.btDbvtBroadphase();
+    const solver = new Ammo.btSequentialImpulseConstraintSolver();
+    const physicsWorld = new Ammo.btDiscreteDynamicsWorld(dispatcher, overlappingPairCache, solver, collisionConfiguration);
+    physicsWorld.setGravity(new Ammo.btVector3(0, -9.8, 0));
+
+    // Helper to create rigid body
+    function createRigidBody(mesh, mass, shape) {
+      const transform = new Ammo.btTransform();
+      transform.setIdentity();
+      transform.setOrigin(new Ammo.btVector3(mesh.position.x, mesh.position.y, mesh.position.z));
+      const motionState = new Ammo.btDefaultMotionState(transform);
+      const localInertia = new Ammo.btVector3(0, 0, 0);
+      if (mass !== 0) shape.calculateLocalInertia(mass, localInertia);
+      const rbInfo = new Ammo.btRigidBodyConstructionInfo(mass, motionState, shape, localInertia);
+      const body = new Ammo.btRigidBody(rbInfo);
+      mesh.userData.physicsBody = body;
+      return body;
+    }
+
+    // ---------- SCENE SETUP ----------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0a0a1a);
+    scene.fog = new THREE.Fog(0x0a0a1a, 5, 25);
+
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(4, 3.5, 6);
+    camera.lookAt(0, 0.6, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.7, 0);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI / 2.3;
+    controls.minDistance = 2.5;
+    controls.maxDistance = 12;
+
+    // Lighting
+    const ambient = new THREE.AmbientLight(0x404066, 1.8);
+    scene.add(ambient);
+    const sun = new THREE.DirectionalLight(0xffffff, 3.5);
+    sun.position.set(4, 10, 2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 1024;
+    sun.shadow.mapSize.height = 1024;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 40;
+    scene.add(sun);
+
+    // Floor
+    const floorGeo = new THREE.PlaneGeometry(8, 8);
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.6, metalness: 0.2 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    // Physics floor (static)
+    const floorShape = new Ammo.btBoxShape(new Ammo.btVector3(4, 0.05, 4));
+    const floorBody = createRigidBody(floor, 0, floorShape);
+    floorBody.setRestitution(0.2);
+
+    // Table
+    const tableTopGeo = new THREE.BoxGeometry(2.6, 0.12, 1.2);
+    const tableTopMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 });
+    const tableTop = new THREE.Mesh(tableTopGeo, tableTopMat);
+    tableTop.position.set(0, 0.81, 0);
+    tableTop.castShadow = true;
+    tableTop.receiveShadow = true;
+    scene.add(tableTop);
+    const tableShape = new Ammo.btBoxShape(new Ammo.btVector3(1.3, 0.06, 0.6));
+    createRigidBody(tableTop, 0, tableShape);
+
+    // Table legs
+    const legPositions = [[-1.15, 0.3, -0.5], [1.15, 0.3, -0.5], [-1.15, 0.3, 0.5], [1.15, 0.3, 0.5]];
+    legPositions.forEach(([x, y, z]) => {
+      const legGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.65, 8);
+      const leg = new THREE.Mesh(legGeo, new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.7 }));
+      leg.position.set(x, y, z);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      scene.add(leg);
+      const legShape = new Ammo.btCylinderShape(new Ammo.btVector3(0.08, 0.325, 0.08));
+      createRigidBody(leg, 0, legShape);
+    });
+
+    // ---------- BEAKER CREATION (dynamic physics) ----------
+    function createBeaker(color, position, label) {
+      const group = new THREE.Group();
+      
+      // Glass body
+      const glassGeo = new THREE.CylinderGeometry(0.18, 0.16, 0.5, 24);
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        roughness: 0.08,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.5,
+        clearcoat: 0.5,
+      });
+      const glass = new THREE.Mesh(glassGeo, glassMat);
+      glass.position.y = 0.25;
+      glass.castShadow = true;
+      glass.receiveShadow = true;
+      group.add(glass);
+
+      // Liquid
+      const liquidGeo = new THREE.CylinderGeometry(0.15, 0.14, 0.35, 24);
+      const liquidMat = new THREE.MeshStandardMaterial({
+        color: color,
+        roughness: 0.3,
+        transparent: true,
+        opacity: 0.8,
+      });
+      const liquid = new THREE.Mesh(liquidGeo, liquidMat);
+      liquid.position.y = 0.18;
+      liquid.name = 'liquid';
+      group.add(liquid);
+
+      // Spout (tiny)
+      const spoutGeo = new THREE.ConeGeometry(0.04, 0.07, 6);
+      const spout = new THREE.Mesh(spoutGeo, glassMat);
+      spout.position.set(0.16, 0.53, 0);
+      spout.rotation.z = -0.4;
+      group.add(spout);
+
+      group.position.set(position.x, position.y, position.z);
+      group.userData = { label, color, poured: false };
+      group.name = label;
+      
+      // Physics: approximate beaker as a cylinder
+      const shape = new Ammo.btCylinderShape(new Ammo.btVector3(0.18, 0.25, 0.18));
+      const body = createRigidBody(group, 0.3, shape);
+      body.setRestitution(0.1);
+      body.setFriction(0.8);
+      body.setDamping(0.2, 0.3);
+      
+      return group;
+    }
+
+    const vinegarBeaker = createBeaker(0xffeeaa, new THREE.Vector3(-0.6, 1.1, 0), 'Vinegar');
+    const bakingSodaBeaker = createBeaker(0xffffff, new THREE.Vector3(0.6, 1.1, 0.1), 'Baking Soda');
+    scene.add(vinegarBeaker);
+    scene.add(bakingSodaBeaker);
+
+    // ---------- DRAG INTERACTION (mouse/touch) ----------
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const draggables = [vinegarBeaker, bakingSodaBeaker];
+    let selectedObject = null;
+    let dragPlane = new THREE.Plane();
+    const offset = new THREE.Vector3();
+    const intersection = new THREE.Vector3();
+
+    function onPointerDown(event) {
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObjects(draggables, true);
+      if (intersects.length > 0) {
+        // Find the top-level group
+        let obj = intersects[0].object;
+        while (obj.parent && obj.parent !== scene) obj = obj.parent;
+        selectedObject = obj;
+        controls.enabled = false;
+        
+        // Lock physics body for dragging
+        if (selectedObject.userData.physicsBody) {
+          selectedObject.userData.physicsBody.setActivationState(4); // DISABLE_DEACTIVATION
+          selectedObject.userData.physicsBody.setGravity(new Ammo.btVector3(0, 0, 0));
+        }
+        
+        // Set drag plane at object's position
+        dragPlane.setFromNormalAndCoplanarPoint(
+          camera.getWorldDirection(new THREE.Vector3()).negate(),
+          selectedObject.position
+        );
+        raycaster.ray.intersectPlane(dragPlane, offset);
+        offset.copy(selectedObject.position).sub(offset);
+      }
+    }
+
+    function onPointerMove(event) {
+      if (!selectedObject) return;
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      if (raycaster.ray.intersectPlane(dragPlane, intersection)) {
+        const newPos = intersection.add(offset);
+        // Keep above table
+        if (newPos.y < 0.85) newPos.y = 0.85;
+        selectedObject.position.copy(newPos);
+        // Update physics body
+        const body = selectedObject.userData.physicsBody;
+        const transform = new Ammo.btTransform();
+        body.getMotionState().getWorldTransform(transform);
+        transform.setOrigin(new Ammo.btVector3(newPos.x, newPos.y, newPos.z));
+        body.getMotionState().setWorldTransform(transform);
+        body.setLinearVelocity(new Ammo.btVector3(0, 0, 0));
+        body.setAngularVelocity(new Ammo.btVector3(0, 0, 0));
+      }
+    }
+
+    function onPointerUp() {
+      if (selectedObject) {
+        const body = selectedObject.userData.physicsBody;
+        body.setActivationState(1); // ACTIVE_TAG
+        body.setGravity(new Ammo.btVector3(0, -9.8, 0));
+        selectedObject = null;
+        controls.enabled = true;
+        checkPour();
+      }
+    }
+
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    // ---------- POUR DETECTION & REACTION ----------
+    function checkPour() {
+      const reactionDiv = document.getElementById('reaction');
+      const vPos = vinegarBeaker.position;
+      const bPos = bakingSodaBeaker.position;
+      const dist = vPos.distanceTo(bPos);
+      
+      // Check if beakers are close and one is tilted
+      const vinegarTilted = Math.abs(vinegarBeaker.rotation.z) > 0.25 || Math.abs(vinegarBeaker.rotation.x) > 0.25;
+      const bakingSodaTilted = Math.abs(bakingSodaBeaker.rotation.z) > 0.25 || Math.abs(bakingSodaBeaker.rotation.x) > 0.25;
+      
+      if (dist < 0.7 && (vinegarTilted || bakingSodaTilted) && !vinegarBeaker.userData.poured) {
+        // Trigger reaction
+        vinegarBeaker.userData.poured = true;
+        bakingSodaBeaker.userData.poured = true;
+        
+        // Change liquid colors to orange mixture
+        vinegarBeaker.children.find(c => c.name === 'liquid').material.color.set(0xff8844);
+        bakingSodaBeaker.children.find(c => c.name === 'liquid').material.color.set(0xff8844);
+        
+        reactionDiv.textContent = '⚗️ NaHCO₃ + CH₃COOH → CO₂↑ + H₂O + NaCH₃COO';
+        createFoamParticles(new THREE.Vector3().addVectors(vPos, bPos).multiplyScalar(0.5));
+        
+        setTimeout(resetExperiment, 5000);
+      } else if (dist >= 0.7 && vinegarBeaker.userData.poured) {
+        resetExperiment();
+      }
+    }
+
+    function resetExperiment() {
+      vinegarBeaker.userData.poured = false;
+      bakingSodaBeaker.userData.poured = false;
+      vinegarBeaker.children.find(c => c.name === 'liquid').material.color.set(0xffeeaa);
+      bakingSodaBeaker.children.find(c => c.name === 'liquid').material.color.set(0xffffff);
+      document.getElementById('reaction').textContent = '';
+    }
+
+    function createFoamParticles(position) {
+      const particleCount = 80;
+      const geometry = new THREE.BufferGeometry();
+      const positions = new Float32Array(particleCount * 3);
+      const velocities = [];
+      for (let i = 0; i < particleCount; i++) {
+        positions[i * 3] = position.x + (Math.random() - 0.5) * 0.4;
+        positions[i * 3 + 1] = position.y + 0.3;
+        positions[i * 3 + 2] = position.z + (Math.random() - 0.5) * 0.4;
+        velocities.push({
+          x: (Math.random() - 0.5) * 0.8,
+          y: Math.random() * 1.5 + 0.5,
+          z: (Math.random() - 0.5) * 0.8,
+        });
+      }
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const material = new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 0.03,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const particles = new THREE.Points(geometry, material);
+      scene.add(particles);
+
+      const startTime = performance.now();
+      function animateParticles() {
+        const elapsed = (performance.now() - startTime) / 1000;
+        if (elapsed > 3) {
+          scene.remove(particles);
+          return;
+        }
+        const posArray = particles.geometry.attributes.position.array;
+        for (let i = 0; i < particleCount; i++) {
+          posArray[i * 3] += velocities[i].x * 0.016;
+          posArray[i * 3 + 1] += velocities[i].y * 0.016;
+          posArray[i * 3 + 2] += velocities[i].z * 0.016;
+          velocities[i].y -= 0.01; // gravity on particles
+        }
+        particles.geometry.attributes.position.needsUpdate = true;
+        requestAnimationFrame(animateParticles);
+      }
+      animateParticles();
+    }
+
+    // ---------- PHYSICS LOOP ----------
+    function animate() {
+      requestAnimationFrame(animate);
+      
+      physicsWorld.stepSimulation(1/60, 10);
+      
+      // Sync mesh positions from physics
+      [vinegarBeaker, bakingSodaBeaker, tableTop, floor].forEach(obj => {
+        if (obj.userData.physicsBody) {
+          const body = obj.userData.physicsBody;
+          const transform = new Ammo.btTransform();
+          body.getMotionState().getWorldTransform(transform);
+          const origin = transform.getOrigin();
+          obj.position.set(origin.x(), origin.y(), origin.z());
+          const rot = transform.getRotation();
+          obj.quaternion.set(rot.x(), rot.y(), rot.z(), rot.w());
+        }
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+      
+      // Continuously check pour condition if objects are moved by physics
+      if (vinegarBeaker.userData.poured === false) {
+        checkPour();
+      }
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    console.log('🧪 Open Research Lab ready — pour to react!');
+  </script>
+</body>
+</html>
