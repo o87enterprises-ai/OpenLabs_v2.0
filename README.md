@@ -1,3 +1,12 @@
+---
+title: OpenLabs v2.0
+emoji: 🧪
+colorFrom: indigo
+colorTo: blue
+sdk: static
+pinned: false
+---
+
 # OpenLabs v2.0 🧪
 
 Welcome to **OpenLabs v2.0**, a free, open-source 3D VR research platform. This project aims to bring the power of high-fidelity physics simulations to every human, starting with an interactive chemistry lab.
